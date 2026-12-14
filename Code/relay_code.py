@@ -1,83 +1,132 @@
-# This is a script to control a relay using a raspberry pi 400 GPIO pins
-import RPi.GPIO as GPIO
+
+"""
+Relay control for the two-Omron-relay PROVA 210 system.
+
+Hardware:
+- Raspberry Pi 400
+- Toshiba TBD62083APG driver
+- Two Omron G7J-4A-B DC12 relays
+
+Driver inputs are ACTIVE HIGH:
+GPIO HIGH = relay energised
+GPIO LOW  = relay released
+"""
+
 import time
-from prova_params import *
+import RPi.GPIO as GPIO
 
-CHANNEL_PINS = {1: [4, 15, 17, 22], 2: [10, 24, 11, 25]} # Add rest of GPIO pins
+from prova_params import (
+    CHANNEL,
+    RELAY_BREAK_TIME,
+    RELAY_OUTPUTS_ENABLED,
+)
 
-# connections:
-# connect COM on all positive modules to positive terminal of PROVA
-# connect NO on all positive modules to negative (right side usually) terminal of respective terminal
-# GPIO - INPUT: 4-1, 15-2, 17-3, 22-4, 24-5, 10-6, 25-7,11-8 
-# GND module 1 connects to b4 a3, pwr module 1 connects ro b2, a1
+# BCM GPIO numbering
+RELAY_PINS = {
+    1: 17,  # PV1 - Physical pin 11
+    2: 27,  # PV2 - Physical pin 13
+}
 
-# sets up the relay by configuring the GPIO pins and opening the relays connected to the current channel (from prova_params.py)
+_initialized = False
+_selected_channel = None
+
+
 def relay_setup():
+    """Initialise both relay outputs in the OFF state."""
+    global _initialized, _selected_channel
+
+    if _initialized:
+        return
+
     GPIO.setmode(GPIO.BCM)
-    for channel, pin in CHANNEL_PINS.items():
-        GPIO.setup(pin, GPIO.OUT)
-        if channel == CHANNEL:
-            GPIO.output(pin, GPIO.LOW)
-        else:
-            GPIO.output(pin, GPIO.HIGH)
 
-# tests the functioning of the relay system
-def test_relay(channel = CHANNEL):
-    relay_setup()
-    
-    try:
-        # Run the loop function indefinitely
-        while True:
-            # Turn the relay ON (HIGH)
-            for pin in CHANNEL_PINS[channel]:
-                GPIO.output(pin, GPIO.HIGH)
-                time.sleep(2)  # Wait for 1 seconds
+    for pin in RELAY_PINS.values():
+        GPIO.setup(pin, GPIO.OUT, initial=GPIO.LOW)
 
-                # Turn the relay OFF (LOW)
-                GPIO.output(pin, GPIO.LOW)
-                time.sleep(2)  # Wait for 1 seconds
+    _initialized = True
+    _selected_channel = None
 
-    except KeyboardInterrupt:
-        # If the user presses Ctrl+C, clean up the GPIO configuration
-        GPIO.cleanup()
+    print("Relay system initialised. Both relays OFF.")
 
-# Switches the open/connected channel/module from whatever the current channel is to the new channel (variable new_channel should be an int)
-def switch_relay(new_channel):
-    global CHANNEL
-    print("switching", CHANNEL, "to", new_channel)
-    if new_channel in CHANNEL_PINS:
-        # disconnectng the previous channel
-        for pin in CHANNEL_PINS[CHANNEL]:
-            GPIO.output(pin, GPIO.HIGH)
 
-        time.sleep(0.5)
-        
-        # connecting the new channel 
-        for pin in CHANNEL_PINS[new_channel]:
-            GPIO.output(pin, GPIO.LOW)
-
-        time.sleep(1.0)
-
-        CHANNEL = new_channel
-    else:
-        print("ERROR: not a valid channel")
-        
-# Closes all the relays but does not actually turn the system "off" in that it is still connected
 def turn_off():
-    for channel, pin in CHANNEL_PINS.items():
-        GPIO.output(pin, GPIO.HIGH)
-        
-if __name__ == "__main__":
-    GPIO.setmode(GPIO.BCM)
+    """Command both Omron relays OFF."""
+    global _selected_channel
+
+    if not _initialized:
+        return
+
+    for pin in RELAY_PINS.values():
+        GPIO.output(pin, GPIO.LOW)
+
+    _selected_channel = None
+    print("Both relays OFF.")
+
+
+def switch_relay(new_channel):
+    """Select PV1 or PV2 using break-before-make switching."""
+    global CHANNEL, _selected_channel
+
+    if new_channel not in RELAY_PINS:
+        raise ValueError(
+            f"Invalid PV channel: {new_channel}. Use 1 or 2."
+        )
+
     relay_setup()
-    switch_relay(3)
-    time.sleep(3)
-    switch_relay(4)
-    time.sleep(3)
-    switch_relay(5)
-    time.sleep(3)
-    switch_relay(1)
-    time.sleep(3)
-    switch_relay(1)
+
+    # Always disconnect both relays first.
+    turn_off()
+
+    # Do not energise relays until hardware testing is approved.
+    if not RELAY_OUTPUTS_ENABLED:
+        raise RuntimeError(
+            "Relay activation disabled in prova_params.py."
+        )
+
+    # Allow the previous relay to release.
+    time.sleep(RELAY_BREAK_TIME)
+
+    try:
+        GPIO.output(RELAY_PINS[new_channel], GPIO.HIGH)
+    except Exception:
+        turn_off()
+        raise
+
+    CHANNEL = new_channel
+    _selected_channel = new_channel
+
+    print(f"PV{new_channel} relay ON.")
 
 
+def test_relay(channel=CHANNEL, hold_seconds=2):
+    """Test one relay briefly, then release both."""
+    global _initialized
+
+    try:
+        relay_setup()
+        switch_relay(channel)
+        time.sleep(hold_seconds)
+
+    finally:
+        turn_off()
+
+        if _initialized:
+            GPIO.cleanup(list(RELAY_PINS.values()))
+            _initialized = False
+
+        print("Relay test finished.")
+
+
+if __name__ == "__main__":
+    # Safe initialisation test; no relay is energised.
+    try:
+        relay_setup()
+        print("GPIO configuration successful.")
+
+    finally:
+        turn_off()
+
+        if _initialized:
+            GPIO.cleanup(list(RELAY_PINS.values()))
+
+        print("GPIO cleanup complete.")
