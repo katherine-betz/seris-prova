@@ -137,40 +137,63 @@ def clear_mem(ser = SER):
     ser.write(b'R')
     print("Memory cleared")
     
-# This function takes in a serial object, assumed to be connected to a Prova 210, and attempts to perform an 
-# returning the raw binary data recieved in the event of a sucessful scan
-# HERE -- maybe add something so that repeated failures or other error messages raise errors and/or get commmunicated
-def autoscan(ser = SER):
-    errcount = 0
-    data = ""
+
+def autoscan(ser=SER):
+    """
+    Perform one PROVA 210 automatic scan.
+
+    Raises TimeoutError if the instrument does not
+    acknowledge the command or return measurement data.
+    """
+    deadline = time.monotonic() + PROVA_SCAN_TIMEOUT
+    acknowledged = False
+
     print("Beginning autoscan...")
-    
-    while (data != b'\x05\x00' and errcount < 10):
-        print("Attempting autoscan command...")
+
+    for attempt in range(10):
+        if time.monotonic() >= deadline:
+            break
+
+        print(f"Autoscan attempt {attempt + 1}/10")
         ser.write(b'A')
+        time.sleep(1)
+
+        response = ser.read(10000)
+
+        if response == b'\x05\x00':
+            acknowledged = True
+            break
+
+        if response == b'\x01':
+            print("PROVA reports test leads not connected.")
 
         time.sleep(1)
-        data = ser.read(10000)
-        
-        if data == b'\x01': # Error code returned when test leads are not connected properly
-            print("Error: Please connect test leads to module")
-            time.sleep(10)
-            errcount += 1
 
+    if not acknowledged:
+        raise TimeoutError(
+            "PROVA did not acknowledge the autoscan command."
+        )
+
+    # Allow the instrument to perform its scan.
     time.sleep(10)
+
     packet = bytearray()
-    
-    while packet == bytearray(b''):
-        while True:
-            chunk = ser.read(4096)
 
-            if not chunk:
-                break
+    while time.monotonic() < deadline:
+        chunk = ser.read(4096)
 
+        if chunk:
             packet.extend(chunk)
+        elif packet:
+            # End of received data.
+            break
 
-    print(packet)
-    print("Autoscan complete")
+    if not packet:
+        raise TimeoutError(
+            "PROVA did not return measurement data."
+        )
+
+    print("Autoscan complete.")
     return packet
 
 def scan(ser = SER):
@@ -550,38 +573,58 @@ def cycle_autoscan(ser=SER, period=CYCLE_SCAN_PERIOD, channels=None,
                     if datetime.now() >= end_time_today:
                         break
 
+                    
                     print(f"Switching to PV module {channel}")
-                    switch_relay(channel)
 
-                    # Allow relay contacts to settle before starting the Prova scan.
-                    time.sleep(RELAY_SETTLE_TIME)
+                    try:
+                        # Select the PV module.
+                        switch_relay(channel)
 
-                    print(f"Scanning PV module {channel}")
-                    data = autoscan(ser)
+                        # Wait for relay contacts to settle.
+                        time.sleep(RELAY_SETTLE_TIME)
 
-                    # Use one timestamp for decoding, CSV naming and graph naming
-                    # so the CSV and PNG from one measurement match exactly.
-                    measurement_time = datetime.now()
+                        print(f"Scanning PV module {channel}")
 
-                    decoded_data = decode_curve(
-                        data,
-                        channel=channel,
-                        sample_num=scan_num,
-                        date_time=measurement_time
-                    )
+                        # Record when the measurement starts.
+                        measurement_time = datetime.now()
 
-                    write_PV_data(
-                        data=decoded_data,
-                        channel=channel,
-                        date_time=measurement_time
-                    )
+                        data = autoscan(ser)
 
-                    graph_PV_data(
-                        sample_num=scan_num,
-                        data=decoded_data,
-                        channel=channel,
-                        date_time=measurement_time
-                    )
+                        # Record scan duration for diagnostics.
+                        scan_end_time = datetime.now()
+                        scan_duration = (
+                            scan_end_time - measurement_time
+                        ).total_seconds()
+
+                        print(
+                            f"PV{channel} scan completed in "
+                            f"{scan_duration:.1f} seconds."
+                        )
+
+                        decoded_data = decode_curve(
+                            data,
+                            channel=channel,
+                            sample_num=scan_num,
+                            date_time=measurement_time
+                        )
+
+                        write_PV_data(
+                            data=decoded_data,
+                            channel=channel,
+                            date_time=measurement_time
+                        )
+
+                        graph_PV_data(
+                            sample_num=scan_num,
+                            data=decoded_data,
+                            channel=channel,
+                            date_time=measurement_time
+                        )
+
+                    finally:
+                        # Disconnect even if scanning fails.
+                        turn_off()
+
 
                 print(f"Scan cycle {scan_num} complete.")
 
