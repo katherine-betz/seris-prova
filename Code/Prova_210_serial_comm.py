@@ -37,9 +37,20 @@ TODAY= str(datetime.now().year) + "-" + str(datetime.now().month) + "-" + str(da
 
 # This function takes in a serial object as an argument and attempts to connect through this serial object
 # to a Prova 210. HERE also takes in the parameters it supplies and uses the to update vars
-def establish_comms(ser = SER):         
+
+def establish_comms(ser=SER):
+    """
+    Establish communication with the PROVA 210.
+
+    Maximum 5 handshake attempts and 3 setup attempts.
+    Raises TimeoutError if communication fails.
+    """
+
+    print("Establishing PROVA 210 communication...")
+
     ser.reset_input_buffer()
 
+    # Initialise serial control lines.
     ser.dtr = False
     ser.rts = False
     time.sleep(0.5)
@@ -47,24 +58,46 @@ def establish_comms(ser = SER):
     ser.dtr = True
     ser.rts = True
     time.sleep(0.5)
-    
-    data = b''
-    
-    while (data != b'\x00\x00\x00'):
-        print("Requesting connection...")
-        ser.write(b'%')
 
+    # Step 1: Handshake
+    connected = False
+
+    for attempt in range(5):
+        print(f"Handshake attempt {attempt + 1}/5")
+
+        ser.write(b'%')
         time.sleep(0.5)
 
-        data = ser.read(100)
-    
-    while(len(data) < 10):
-        print("Sending setup command...")
-        ser.write(b'S0000000400\r')
+        response = ser.read(3)
 
+        if response == b'\x00\x00\x00':
+            connected = True
+            print("PROVA handshake successful.")
+            break
+
+    if not connected:
+        raise TimeoutError(
+            "PROVA handshake failed after 5 attempts."
+        )
+
+    # Step 2: Setup command
+    for attempt in range(3):
+        print(f"Setup attempt {attempt + 1}/3")
+
+        ser.write(b'S0000000400\r')
         time.sleep(1)
-        data = ser.read(5000)
-        print("Setup successful") # need to actually check for this
+
+        response = ser.read(5000)
+
+        if len(response) >= 10:
+            print("PROVA setup response received.")
+            print(f"Response length: {len(response)} bytes")
+            return True
+
+    raise TimeoutError(
+        "PROVA setup failed after 3 attempts."
+    )
+
 
 def apply_param(param_name, param_value, ser = SER):
     print("Changing", param_name, "to", str(
