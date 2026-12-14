@@ -1,31 +1,33 @@
-# This file contains the user-adjustable settings for the Prova 210 system.
+# User-adjustable settings for the PROVA 210 / two-Omron-relay system.
 
-# For non-switching measurements, set the channel here.
+# Single-channel measurements default to PV1.
 CHANNEL = 1
-
-# For switching measurements, channels are scanned in this order.
-# [1, 2] means PV1 is measured first, followed by PV2.
 CYCLE_AUTOSCAN_CHANNELS = [1, 2]
 
-# Prova 210 scan parameters
-time_delay = 100             # Max: 3000, Min: 0
-sampling_time = 20           # Max: 99, Min: 0
-scan_current_begin = 0       # Max: 120.00, Min: 0
-scan_current_end = 5         # Max: 12.00, Min: 0.0
-cell_area = 1                # Max: 9999.0, Min: 0.001
-irradiance = 50              # Max: 1000, Min: 10
-single_test_point = 10       # Max: 12.00, Min: 0.0
-low_power_alarm = 10         # Max: 1000, Min: 10.00
+# PROVA 210 scan parameters (original values retained).
+time_delay = 100
+sampling_time = 20
+scan_current_begin = 0
+scan_current_end = 5
+cell_area = 1
+irradiance = 50
+single_test_point = 10
+low_power_alarm = 10
 
-# Automatic PV1 -> PV2 cycling settings
-CYCLE_SCAN_PERIOD = 5        # Minutes between the START of each PV1 -> PV2 cycle
-CYCLE_START_HOUR = 7         # Begin measuring each day at 07:00
-CYCLE_END_HOUR = 20          # Stop measuring each day at 20:00
-RELAY_SETTLE_TIME = 5
+# Measurement schedule.
+CYCLE_SCAN_PERIOD = 5  # minutes between cycle start times
+CYCLE_START_HOUR = 7
+CYCLE_END_HOUR = 20
+RELAY_SETTLE_TIME = 5.0  # seconds after selecting a relay
+RELAY_BREAK_TIME = 1.0   # seconds with BOTH relay coils commanded off
+PROVA_SCAN_TIMEOUT = 90.0  # seconds including acknowledgement and data transfer
 
-# Legacy settings retained for compatibility with other project scripts.
+# SAFETY GATES: leave False until coil-only tests and hardware safety review.
+# Enabling GPIO outputs is NOT a substitute for hardware interlocking.
+RELAY_OUTPUTS_ENABLED = False
+# Keep unattended automatic scanning disabled during migration/testing.
+autorun = False
+
+# Legacy compatibility settings.
 SESSION_NAME = "default_session_"
 SESSION_NUMBER = 1
-
-# Automatically run cycle_autoscan when Prova_210_serial_comm.py is executed.
-autorun = True
