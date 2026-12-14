@@ -1,6 +1,6 @@
 
 """
-Perform one PV1 -> PV2 measurement cycle.
+Record one measurement from the selected PV module.
 
 Uses the two-Omron-relay system and PROVA 210.
 """
@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 
 from prova_params import (
-    CYCLE_AUTOSCAN_CHANNELS,
+    CHANNEL,
     RELAY_SETTLE_TIME,
     RELAY_OUTPUTS_ENABLED,
 )
@@ -18,13 +18,13 @@ from prova_params import (
 def main():
 
     print("===================================")
-    print("Starting single measurement cycle")
+    print(f"Starting PV{CHANNEL} measurement")
     print("===================================")
 
-    # Prevent accidental relay activation.
+    # Prevent measurements before hardware validation.
     if not RELAY_OUTPUTS_ENABLED:
         print("ERROR: Relay outputs are disabled.")
-        print("No measurements will be taken.")
+        print("No measurement will be taken.")
         return
 
     from relay_code import (
@@ -43,65 +43,58 @@ def main():
     )
 
     try:
-        # Initialise relay system.
+        # Initialise both relays OFF.
         relay_setup()
 
         # Connect to PROVA 210.
         establish_comms()
 
-        # Measure PV1 followed by PV2.
-        for channel in CYCLE_AUTOSCAN_CHANNELS:
+        try:
+            # Select the requested PV module.
+            switch_relay(CHANNEL)
 
-            print(f"Starting PV{channel} measurement")
+            # Wait for relay contacts to settle.
+            time.sleep(RELAY_SETTLE_TIME)
 
-            try:
-                # Select PV module.
-                switch_relay(channel)
+            # Record measurement timestamp.
+            measurement_time = datetime.now()
 
-                # Wait for contacts to settle.
-                time.sleep(RELAY_SETTLE_TIME)
+            # Perform one PROVA scan.
+            data = autoscan()
 
-                # Record measurement timestamp.
-                measurement_time = datetime.now()
+        finally:
+            # Disconnect immediately after scanning,
+            # including if the scan fails.
+            turn_off()
 
-                # Perform PROVA scan.
-                data = autoscan()
+        # Decode the measurement.
+        decoded = decode_curve(
+            data,
+            channel=CHANNEL,
+            sample_num=1,
+            date_time=measurement_time
+        )
 
-                # Decode measurement data.
-                decoded = decode_curve(
-                    data,
-                    channel=channel,
-                    sample_num=1,
-                    date_time=measurement_time
-                )
+        # Save CSV measurement data.
+        write_PV_data(
+            data=decoded,
+            channel=CHANNEL,
+            date_time=measurement_time
+        )
 
-                # Save CSV file.
-                write_PV_data(
-                    data=decoded,
-                    channel=channel,
-                    date_time=measurement_time
-                )
+        # Save I-V graph.
+        graph_PV_data(
+            sample_num=1,
+            data=decoded,
+            channel=CHANNEL,
+            date_time=measurement_time
+        )
 
-                # Save I-V graph.
-                graph_PV_data(
-                    sample_num=1,
-                    data=decoded,
-                    channel=channel,
-                    date_time=measurement_time
-                )
-
-                print(f"PV{channel} measurement saved.")
-
-            finally:
-                # Disconnect after each scan.
-                turn_off()
-
-        # Upload both measurements to GitHub.
-        print("Uploading measurements...")
+        # Upload results to GitHub.
         upload_data()
 
         print("===================================")
-        print("Measurement cycle completed")
+        print(f"PV{CHANNEL} measurement completed")
         print("===================================")
 
     except Exception as e:
