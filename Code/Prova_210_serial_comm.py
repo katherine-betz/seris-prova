@@ -264,6 +264,29 @@ def scan(ser = SER):
 # This function takes in binary PV curve data and returns the same data structured as a list of lists,
 # with each inner list being one row of a PV table
 def decode_curve(dat, channel=None, packet_size=8, sample_num=1, date_time=None):
+  
+    # Validate the packet before decoding.
+    # Current format assumption:
+    # 12-byte header followed by 8-byte I-V pairs.
+    if not isinstance(dat, (bytes, bytearray)):
+        raise TypeError("Measurement data must be bytes.")
+
+    if packet_size != 8:
+        raise ValueError("Unsupported packet word size.")
+
+    if len(dat) < 20 or (len(dat) - 12) % 8 != 0:
+        raise ValueError(
+            f"Invalid PROVA packet length: {len(dat)} bytes."
+        )
+
+    point_count = (len(dat) - 12) // 8
+    pmax_index = int.from_bytes(dat[8:12], "big")
+
+    if pmax_index >= point_count:
+        raise ValueError(
+            "Maximum-power index is outside the I-V data."
+        )
+
     if channel is None:
         channel = CHANNEL
     print("Processsing PV curve data...")
